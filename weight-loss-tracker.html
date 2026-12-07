@@ -1,0 +1,1139 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weight loss tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #1a1a2e; }
+input[type=date]::-webkit-calendar-picker-indicator { filter: invert(1); }
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: #2d3436; }
+::-webkit-scrollbar-thumb { background: #6c5ce7; border-radius: 2px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// ── Supabase 設定 ─────────────────────────────────────────
+const SUPABASE_URL = "https://zrumueolhdogkgfyyhjj.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpydW11ZW9saGRvZ2tnZnl5aGpqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2MDE0ODYsImV4cCI6MjExMjE3NzQ4Nn0.HCh3_WM7hxfKBEzdy6TahQw19xKM0mlf8Sdb1bRX2x0";
+
+function sbFetch(path, opts) {
+  const url = SUPABASE_URL + "/rest/v1/" + path;
+  const headers = {
+    "apikey": SUPABASE_KEY,
+    "Authorization": "Bearer " + SUPABASE_KEY,
+    "Content-Type": "application/json",
+    "Prefer": "return=representation",
+  };
+  if (opts && opts.headers) {
+    Object.assign(headers, opts.headers);
+  }
+  return fetch(url, Object.assign({}, opts, { headers }));
+}
+
+// 取得所有體重記錄
+function fetchWeights() {
+  return sbFetch("weights?select=date,weight&order=date.asc")
+    .then(function(r) { return r.json(); })
+    .then(function(rows) {
+      var obj = {};
+      if (Array.isArray(rows)) {
+        rows.forEach(function(row) { obj[row.date] = parseFloat(row.weight); });
+      }
+      return obj;
+    });
+}
+
+// 更新或新增體重
+function upsertWeight(date, weight) {
+  return sbFetch("weights", {
+    method: "POST",
+    headers: { "Prefer": "resolution=merge-duplicates,return=representation" },
+    body: JSON.stringify({ date: date, weight: weight }),
+  }).then(function(r) { return r.json(); });
+}
+
+// 取得所有日記錄
+function fetchRecords() {
+  return sbFetch("daily_records?select=date,foods,exercises,water,sleep,poop&order=date.asc")
+    .then(function(r) { return r.json(); })
+    .then(function(rows) {
+      var obj = {};
+      if (Array.isArray(rows)) {
+        rows.forEach(function(row) {
+          obj[row.date] = {
+            foods: row.foods || [],
+            exercises: row.exercises || [],
+            water: row.water || 0,
+            sleep: row.sleep || 0,
+            poop: row.poop || false,
+          };
+        });
+      }
+      return obj;
+    });
+}
+
+// 更新或新增日記錄
+function upsertRecord(date, rec) {
+  return sbFetch("daily_records", {
+    method: "POST",
+    headers: { "Prefer": "resolution=merge-duplicates,return=representation" },
+    body: JSON.stringify({
+      date: date,
+      foods: rec.foods,
+      exercises: rec.exercises,
+      water: rec.water,
+      sleep: rec.sleep,
+      poop: rec.poop,
+    }),
+  }).then(function(r) { return r.json(); });
+}
+
+// ── 常數 ─────────────────────────────────────────────────
+const TARGET_CAL = 1400;
+const WATER_GOAL = 2000;
+const SLEEP_GOAL = 7.5;
+
+const STAGES = [
+  { name: "第一階段", date: "2026-10-23", weight: 60.5 },
+  { name: "第二階段", date: "2026-11-01", weight: 60.0 },
+  { name: "第三階段", date: "2026-11-06", weight: 58.5 },
+  { name: "第四階段", date: "2026-11-13", weight: 57.0 },
+  { name: "第五階段", date: "2026-11-20", weight: 56.0 },
+  { name: "第六階段", date: "2026-11-27", weight: 55.0 },
+  { name: "第七階段", date: "2026-12-25", weight: 52.4 },
+  { name: "第八階段", date: "2027-01-29", weight: 49.5 },
+  { name: "第九階段", date: "2027-02-26", weight: 47.7 },
+  { name: "第十階段", date: "2027-03-26", weight: 46.5 },
+  { name: "最終階段", date: "2027-04-30", weight: 45.9 },
+];
+
+const TARGET_SCHEDULE = {
+  "2026-10-19":62.5,"2026-10-20":62.0,"2026-10-21":61.5,"2026-10-22":61.0,
+  "2026-10-23":60.5,"2026-10-24":60.44,"2026-10-25":60.39,"2026-10-26":60.33,
+  "2026-10-27":60.28,"2026-10-28":60.22,"2026-10-29":60.17,"2026-10-30":60.11,
+  "2026-10-31":60.06,"2026-11-01":60.0,"2026-11-02":59.7,"2026-11-03":59.4,
+  "2026-11-04":59.1,"2026-11-05":58.8,"2026-11-06":58.5,"2026-11-07":58.29,
+  "2026-11-08":58.07,"2026-11-09":57.86,"2026-11-10":57.64,"2026-11-11":57.43,
+  "2026-11-12":57.21,"2026-11-13":57.0,"2026-11-14":56.86,"2026-11-15":56.71,
+  "2026-11-16":56.57,"2026-11-17":56.43,"2026-11-18":56.29,"2026-11-19":56.14,
+  "2026-11-20":56.0,"2026-11-21":55.86,"2026-11-22":55.71,"2026-11-23":55.57,
+  "2026-11-24":55.43,"2026-11-25":55.29,"2026-11-26":55.14,"2026-11-27":55.0,
+  "2026-11-28":54.91,"2026-11-29":54.81,"2026-11-30":54.72,"2026-12-01":54.63,
+  "2026-12-02":54.54,"2026-12-03":54.44,"2026-12-04":54.35,"2026-12-05":54.26,
+  "2026-12-06":54.16,"2026-12-07":54.07,"2026-12-08":53.98,"2026-12-09":53.89,
+  "2026-12-10":53.79,"2026-12-11":53.7,"2026-12-12":53.61,"2026-12-13":53.51,
+  "2026-12-14":53.42,"2026-12-15":53.33,"2026-12-16":53.24,"2026-12-17":53.14,
+  "2026-12-18":53.05,"2026-12-19":52.96,"2026-12-20":52.86,"2026-12-21":52.77,
+  "2026-12-22":52.68,"2026-12-23":52.59,"2026-12-24":52.49,"2026-12-25":52.4,
+  "2026-12-26":52.32,"2026-12-27":52.23,"2026-12-28":52.15,"2026-12-29":52.07,
+  "2026-12-30":51.99,"2026-12-31":51.9,"2027-01-01":51.82,"2027-01-02":51.74,
+  "2027-01-03":51.65,"2027-01-04":51.57,"2027-01-05":51.49,"2027-01-06":51.41,
+  "2027-01-07":51.32,"2027-01-08":51.24,"2027-01-09":51.16,"2027-01-10":51.07,
+  "2027-01-11":50.99,"2027-01-12":50.91,"2027-01-13":50.83,"2027-01-14":50.74,
+  "2027-01-15":50.66,"2027-01-16":50.58,"2027-01-17":50.49,"2027-01-18":50.41,
+  "2027-01-19":50.33,"2027-01-20":50.25,"2027-01-21":50.16,"2027-01-22":50.08,
+  "2027-01-23":50.0,"2027-01-24":49.91,"2027-01-25":49.83,"2027-01-26":49.75,
+  "2027-01-27":49.67,"2027-01-28":49.58,"2027-01-29":49.5,"2027-01-30":49.44,
+  "2027-01-31":49.37,"2027-02-01":49.31,"2027-02-02":49.24,"2027-02-03":49.18,
+  "2027-02-04":49.11,"2027-02-05":49.05,"2027-02-06":48.99,"2027-02-07":48.92,
+  "2027-02-08":48.86,"2027-02-09":48.79,"2027-02-10":48.73,"2027-02-11":48.66,
+  "2027-02-12":48.6,"2027-02-13":48.54,"2027-02-14":48.47,"2027-02-15":48.41,
+  "2027-02-16":48.34,"2027-02-17":48.28,"2027-02-18":48.21,"2027-02-19":48.15,
+  "2027-02-20":48.09,"2027-02-21":48.02,"2027-02-22":47.96,"2027-02-23":47.89,
+  "2027-02-24":47.83,"2027-02-25":47.76,"2027-02-26":47.7,"2027-02-27":47.66,
+  "2027-02-28":47.61,"2027-03-01":47.57,"2027-03-02":47.53,"2027-03-03":47.49,
+  "2027-03-04":47.44,"2027-03-05":47.4,"2027-03-06":47.36,"2027-03-07":47.31,
+  "2027-03-08":47.27,"2027-03-09":47.23,"2027-03-10":47.19,"2027-03-11":47.14,
+  "2027-03-12":47.1,"2027-03-13":47.06,"2027-03-14":47.01,"2027-03-15":46.97,
+  "2027-03-16":46.93,"2027-03-17":46.89,"2027-03-18":46.84,"2027-03-19":46.8,
+  "2027-03-20":46.76,"2027-03-21":46.71,"2027-03-22":46.67,"2027-03-23":46.63,
+  "2027-03-24":46.59,"2027-03-25":46.54,"2027-03-26":46.5,"2027-03-27":46.48,
+  "2027-03-28":46.47,"2027-03-29":46.45,"2027-03-30":46.43,"2027-03-31":46.41,
+  "2027-04-01":46.4,"2027-04-02":46.38,"2027-04-03":46.36,"2027-04-04":46.35,
+  "2027-04-05":46.33,"2027-04-06":46.31,"2027-04-07":46.29,"2027-04-08":46.28,
+  "2027-04-09":46.26,"2027-04-10":46.24,"2027-04-11":46.23,"2027-04-12":46.21,
+  "2027-04-13":46.19,"2027-04-14":46.17,"2027-04-15":46.16,"2027-04-16":46.14,
+  "2027-04-17":46.12,"2027-04-18":46.11,"2027-04-19":46.09,"2027-04-20":46.07,
+  "2027-04-21":46.05,"2027-04-22":46.04,"2027-04-23":46.02,"2027-04-24":46.0,
+  "2027-04-25":45.99,"2027-04-26":45.97,"2027-04-27":45.95,"2027-04-28":45.93,
+  "2027-04-29":45.92,"2027-04-30":45.9
+};
+
+// 歷史體重資料（首次啟動若 Supabase 為空時自動匯入）
+const HISTORICAL_WEIGHT = {
+  "2026-10-19": 62.5,
+  "2026-10-20": 61.8,
+  "2026-10-21": 61.5,
+  "2026-10-22": 61.5,
+  "2026-10-23": 62.5,
+  "2026-10-26": 61.5,
+  "2026-10-27": 61.5,
+  "2026-10-28": 61.1,
+  "2026-10-29": 60.9,
+  "2026-10-30": 60.6,
+  "2026-11-02": 61.6,
+  "2026-11-03": 61.3,
+};
+
+// 歷史飲食資料（首次啟動若 Supabase 為空時自動匯入）
+const PRELOADED_RECORDS = {
+  "2026-10-20": {
+    foods: [
+      { id: 1, name: "厚片吐司", kcal: 180, note: "一片", time: "08:30", mealTime: "breakfast" },
+      { id: 2, name: "熱美式咖啡", kcal: 5, note: "早餐", time: "08:30", mealTime: "breakfast" },
+      { id: 3, name: "稻穗輕食舒肥牛餐盒（不飯）", kcal: 350, note: "估算", time: "12:00", mealTime: "lunch" },
+      { id: 4, name: "熱美式咖啡", kcal: 5, note: "午餐", time: "12:00", mealTime: "lunch" },
+      { id: 5, name: "Subway 鮮切嫩雞 6吋（蜂蜜燕麥麵包）", kcal: 350, note: "估算", time: "18:00", mealTime: "dinner" },
+    ],
+    exercises: [{ id: 6, name: "腰腹局部訓練 20分鐘", kcal: 90 }],
+    water: 2800, sleep: 7.33, poop: false,
+  },
+  "2026-10-21": {
+    foods: [
+      { id: 10, name: "熱美式咖啡", kcal: 5, note: "早餐", time: "08:30", mealTime: "breakfast" },
+      { id: 11, name: "希臘式優格", kcal: 90, note: "100g", time: "09:30", mealTime: "breakfast" },
+      { id: 12, name: "綠色奇異果", kcal: 60, note: "一顆", time: "09:30", mealTime: "breakfast" },
+      { id: 13, name: "芝初8倍細高蛋白纖穀粉（芝麻10穀不加糖）", kcal: 120, note: "250ml無糖黑豆漿沖泡", time: "09:30", mealTime: "breakfast" },
+      { id: 14, name: "Subway 鮮切嫩雞 6吋 + 肉雙份（蜂蜜大麥麵包）", kcal: 430, note: "估算", time: "12:00", mealTime: "lunch" },
+    ],
+    exercises: [
+      { id: 20, name: "腰腹局部訓練 20分鐘", kcal: 90 },
+      { id: 21, name: "超慢跑 5分鐘", kcal: 25 },
+      { id: 22, name: "拉筋伸展 5分鐘", kcal: 15 },
+    ],
+    water: 750, sleep: 7.83, poop: true,
+  },
+  "2026-10-29": {
+    foods: [
+      { id: 290, name: "無糖黑豆漿 300ml", kcal: 45, note: "早餐", time: "11:30", mealTime: "breakfast" },
+      { id: 291, name: "Subway 厚切嫩牛 6吋（蜂蜜燕麥麵包）", kcal: 400, note: "估算", time: "13:00", mealTime: "lunch" },
+      { id: 292, name: "熱美式咖啡", kcal: 5, note: "午餐", time: "13:00", mealTime: "lunch" },
+      { id: 293, name: "茶葉蛋", kcal: 80, note: "一顆", time: "13:00", mealTime: "lunch" },
+    ],
+    exercises: [],
+    water: 1000, sleep: 8.0, poop: true,
+  },
+  "2026-10-30": {
+    foods: [
+      { id: 300, name: "熱美式咖啡", kcal: 5, note: "早餐", time: "09:00", mealTime: "breakfast" },
+      { id: 301, name: "無糖黑豆漿 300ml", kcal: 45, note: "早餐", time: "10:00", mealTime: "breakfast" },
+      { id: 302, name: "Subway 厚切嫩牛 6吋（蜂蜜燕麥麵包）", kcal: 400, note: "估算", time: "13:30", mealTime: "lunch" },
+      { id: 303, name: "茶葉蛋", kcal: 80, note: "一顆", time: "13:30", mealTime: "lunch" },
+      { id: 304, name: "熱美式咖啡", kcal: 5, note: "午餐", time: "13:30", mealTime: "lunch" },
+    ],
+    exercises: [{ id: 310, name: "快走 25分鐘", kcal: 115 }],
+    water: 500, sleep: 7.5, poop: false,
+  },
+  "2026-11-02": {
+    foods: [
+      { id: 320, name: "Subway 照燒雞 6吋（蜂蜜燕麥麵包）", kcal: 370, note: "估算", time: "12:00", mealTime: "lunch" },
+      { id: 321, name: "熱美式咖啡", kcal: 5, note: "午餐", time: "12:00", mealTime: "lunch" },
+      { id: 322, name: "蛋白盒子板腱牛肉餐盒不飯換菜", kcal: 300, note: "估算", time: "18:00", mealTime: "dinner" },
+      { id: 323, name: "哈根達斯草莓口味 473ml", kcal: 960, note: "消夜", time: "22:00", mealTime: "late_night" },
+      { id: 324, name: "樂事洋芋片原味 25g", kcal: 135, note: "消夜", time: "22:00", mealTime: "late_night" },
+    ],
+    exercises: [],
+    water: 1500, sleep: 8.5, poop: true,
+  },
+  "2026-11-03": {
+    foods: [
+      { id: 330, name: "Subway 厚切嫩牛 6吋（蜂蜜燕麥麵包）", kcal: 400, note: "估算", time: "12:30", mealTime: "lunch" },
+      { id: 331, name: "熱美式咖啡", kcal: 5, note: "午餐", time: "12:30", mealTime: "lunch" },
+    ],
+    exercises: [{ id: 340, name: "皮拉提斯 50分鐘", kcal: 170 }],
+    water: 1000, sleep: 7.5, poop: true,
+  },
+};
+
+const EXERCISES = [
+  { name: "快走 5km/h 30分鐘", kcal: 140 },
+  { name: "快走 5km/h 60分鐘", kcal: 280 },
+  { name: "腰腹局部訓練 10分鐘", kcal: 45 },
+  { name: "腰腹局部訓練 20分鐘", kcal: 90 },
+  { name: "走路 30分鐘", kcal: 120 },
+  { name: "慢跑 30分鐘", kcal: 240 },
+  { name: "騎腳踏車 30分鐘", kcal: 200 },
+  { name: "游泳 30分鐘", kcal: 280 },
+  { name: "瑜珈 45分鐘", kcal: 150 },
+  { name: "皮拉提斯 50分鐘", kcal: 170 },
+  { name: "重訓 45分鐘", kcal: 220 },
+  { name: "有氧舞蹈 30分鐘", kcal: 200 },
+  { name: "HIIT 20分鐘", kcal: 300 },
+  { name: "全身按摩/SPA 60分鐘", kcal: 70 },
+  { name: "全身按摩/SPA 90分鐘", kcal: 105 },
+];
+
+const MEAL_TIMES = [
+  { id: "breakfast", label: "早餐", emoji: "🌅" },
+  { id: "morning_snack", label: "上午點心", emoji: "🍎" },
+  { id: "lunch", label: "午餐", emoji: "☀️" },
+  { id: "afternoon_snack", label: "下午點心", emoji: "🥤" },
+  { id: "dinner", label: "晚餐", emoji: "🌙" },
+  { id: "late_night", label: "宵夜", emoji: "🌛" },
+];
+
+const ANTHROPIC_API_KEY = "YOUR_API_KEY_HERE";
+
+function getTodayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth()+1).padStart(2,"0");
+  const d = String(now.getDate()).padStart(2,"0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDate(str) {
+  if (!str) return "";
+  const [y,m,d] = str.split("-");
+  return `${y}/${m}/${d}`;
+}
+
+function daysUntil(dateStr) {
+  const target = new Date(dateStr);
+  const today = new Date(getTodayStr());
+  return Math.ceil((target - today) / 86400000);
+}
+
+function getCurrentStage() {
+  const today = getTodayStr();
+  for (let i = 0; i < STAGES.length; i++) {
+    if (today <= STAGES[i].date) return i;
+  }
+  return STAGES.length - 1;
+}
+
+function callAI(systemPrompt, userPrompt, onResult, onError) {
+  fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": ANTHROPIC_API_KEY,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({
+      model: "claude-haiku-3-5",
+      max_tokens: 300,
+      system: systemPrompt,
+      messages: [{ role: "user", content: userPrompt }]
+    })
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(d) {
+    if (d.content && d.content[0]) onResult(d.content[0].text);
+    else onError("無法取得回應");
+  })
+  .catch(function(e) { onError(e.message); });
+}
+
+// ── App ───────────────────────────────────────────────────
+function App() {
+  const today = getTodayStr();
+  const [tab, setTab] = useState("today");
+  const [editDate, setEditDate] = useState(today);
+  const [allRecords, setAllRecords] = useState({});
+  const [weightLog, setWeightLog] = useState({});
+  const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState("loading"); // loading | ok | error
+  const [measurements, setMeasurements] = useState({ waist:83, lower_belly:98, hip:99, thigh:58, calf:35, arm:30 });
+  const [period, setPeriod] = useState({ lastStart:"2026-05-13", cycle:40 });
+
+  // 初次載入從 Supabase 拉資料
+  useEffect(function() {
+    setSyncStatus("loading");
+    var weightsLoaded = false;
+    var recordsLoaded = false;
+    var loadedWeights = {};
+    var loadedRecords = {};
+
+    function checkDone() {
+      if (!weightsLoaded || !recordsLoaded) return;
+      // 如果 Supabase 體重資料為空，匯入歷史資料
+      if (Object.keys(loadedWeights).length === 0) {
+        var promises = Object.keys(HISTORICAL_WEIGHT).map(function(d) {
+          return upsertWeight(d, HISTORICAL_WEIGHT[d]);
+        });
+        Promise.all(promises).then(function() {
+          setWeightLog(HISTORICAL_WEIGHT);
+        }).catch(function() {
+          setWeightLog(HISTORICAL_WEIGHT);
+        });
+      } else {
+        setWeightLog(loadedWeights);
+      }
+      // 如果 Supabase 飲食資料為空，匯入歷史資料
+      if (Object.keys(loadedRecords).length === 0) {
+        var promises2 = Object.keys(PRELOADED_RECORDS).map(function(d) {
+          return upsertRecord(d, PRELOADED_RECORDS[d]);
+        });
+        Promise.all(promises2).then(function() {
+          setAllRecords(PRELOADED_RECORDS);
+          setSyncStatus("ok");
+        }).catch(function() {
+          setAllRecords(PRELOADED_RECORDS);
+          setSyncStatus("error");
+        });
+      } else {
+        setAllRecords(loadedRecords);
+        setSyncStatus("ok");
+      }
+    }
+
+    fetchWeights().then(function(data) {
+      loadedWeights = data;
+      weightsLoaded = true;
+      checkDone();
+    }).catch(function(err) {
+      console.error("weights error:", err);
+      weightsLoaded = true;
+      setSyncStatus("error");
+      checkDone();
+    });
+
+    fetchRecords().then(function(data) {
+      loadedRecords = data;
+      recordsLoaded = true;
+      checkDone();
+    }).catch(function() {
+      recordsLoaded = true;
+      setSyncStatus("error");
+      checkDone();
+    });
+  }, []);
+
+  const rec = allRecords[editDate] || { foods:[], exercises:[], water:0, sleep:0, poop:false };
+
+  function setRec(newRec) {
+    const updated = { ...allRecords, [editDate]: newRec };
+    setAllRecords(updated);
+    setSyncing(true);
+    upsertRecord(editDate, newRec).then(function() {
+      setSyncing(false);
+    }).catch(function() {
+      setSyncing(false);
+      setSyncStatus("error");
+    });
+  }
+
+  function updateWeight(dateStr, val) {
+    const updated = { ...weightLog, [dateStr]: val };
+    setWeightLog(updated);
+    setSyncing(true);
+    upsertWeight(dateStr, val).then(function() {
+      setSyncing(false);
+    }).catch(function() {
+      setSyncing(false);
+      setSyncStatus("error");
+    });
+  }
+
+  const stageIdx = getCurrentStage();
+  const stage = STAGES[stageIdx];
+  const latestWeight = (function() {
+    const keys = Object.keys(weightLog).sort();
+    return keys.length ? weightLog[keys[keys.length-1]] : null;
+  })();
+
+  const TABS = [
+    { id:"today", label:"今日" }, { id:"plan", label:"計畫" },
+    { id:"history", label:"歷史" }, { id:"weight", label:"體重" },
+    { id:"measure", label:"圍度" }, { id:"period", label:"生理" },
+    { id:"report", label:"週報" },
+  ];
+
+  return (
+    <div style={S.app}>
+      <div style={S.header}>
+        <div>
+          <div style={S.title}>減重計畫</div>
+          <div style={S.subtitle}>{stage.name}｜目標 {stage.weight}kg</div>
+        </div>
+        <div style={{textAlign:"right"}}>
+          <div style={S.currentWeight}>
+            {latestWeight ? latestWeight.toFixed(1) : "--"}
+            <span style={S.kgLabel}> kg</span>
+          </div>
+          <div style={{fontSize:11, marginTop:2, color: syncStatus==="ok" ? "#55efc4" : syncStatus==="error" ? "#ff7675" : "#a29bfe"}}>
+            {syncStatus==="loading" ? "⏳ 載入中…" : syncStatus==="ok" ? (syncing ? "☁️ 同步中…" : "☁️ 已同步") : "⚠️ 同步失敗"}
+          </div>
+        </div>
+      </div>
+
+      <StageBar stage={stage} latestWeight={latestWeight} />
+
+      <div style={S.tabRow}>
+        {TABS.map(function(t) {
+          return (
+            <button key={t.id} style={{...S.tabBtn, ...(tab===t.id?S.tabActive:{})}}
+              onClick={function() { setTab(t.id); }}>{t.label}</button>
+          );
+        })}
+      </div>
+
+      {tab==="today" && <TodayTab editDate={editDate} setEditDate={setEditDate} rec={rec} setRec={setRec} today={today} weightLog={weightLog} updateWeight={updateWeight} />}
+      {tab==="plan" && <PlanTab latestWeight={latestWeight} />}
+      {tab==="history" && <HistoryTab allRecords={allRecords} weightLog={weightLog} />}
+      {tab==="weight" && <WeightTab weightLog={weightLog} updateWeight={updateWeight} />}
+      {tab==="measure" && <MeasureTab measurements={measurements} setMeasurements={function(m) { setMeasurements(m); }} />}
+      {tab==="period" && <PeriodTab period={period} setPeriod={function(p) { setPeriod(p); }} />}
+      {tab==="report" && <ReportTab allRecords={allRecords} weightLog={weightLog} />}
+    </div>
+  );
+}
+
+// ── StageBar ─────────────────────────────────────────────
+function StageBar({ stage, latestWeight }) {
+  const startWeight = 62.5;
+  const diff = latestWeight ? (latestWeight - stage.weight).toFixed(1) : null;
+  const progress = latestWeight
+    ? Math.max(0, Math.min(100, ((startWeight - latestWeight) / (startWeight - stage.weight)) * 100))
+    : 0;
+  const days = daysUntil(stage.date);
+  return (
+    <div style={S.stageBar}>
+      <div style={S.stageBarTop}>
+        <span>{stage.name} — 剩 {days} 天</span>
+        {diff !== null && <span style={{ color: parseFloat(diff) > 0 ? "#ff6b6b" : "#4ecdc4", fontWeight:"bold" }}>
+          {parseFloat(diff) > 0 ? "+" : ""}{diff} kg
+        </span>}
+      </div>
+      <div style={S.progressBg}>
+        <div style={{...S.progressFill, width: progress+"%"}} />
+      </div>
+      <div style={S.stageMilestones}>
+        {STAGES.map(function(s,i) {
+          return (
+            <span key={i} style={{...S.milestone, ...(latestWeight && latestWeight<=s.weight?S.milestoneReached:{})}}>
+              {s.weight}kg
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── TodayTab ─────────────────────────────────────────────
+function TodayTab({ editDate, setEditDate, rec, setRec, today, weightLog, updateWeight }) {
+  const [mealTime, setMealTime] = useState("lunch");
+  const [foodInput, setFoodInput] = useState("");
+  const [timeInput, setTimeInput] = useState("12:00");
+  const [estimating, setEstimating] = useState(false);
+  const [manualKcal, setManualKcal] = useState("");
+  const [showExercise, setShowExercise] = useState(false);
+  const [weightInput, setWeightInput] = useState("");
+
+  const totalIn = rec.foods.reduce(function(s,f) { return s+f.kcal; }, 0);
+  const totalOut = rec.exercises.reduce(function(s,e) { return s+e.kcal; }, 0);
+  const net = totalIn - totalOut;
+  const remaining = TARGET_CAL - net;
+  const pct = Math.min(100, (net / TARGET_CAL) * 100);
+  const todayTarget = TARGET_SCHEDULE[editDate];
+  const currentWeight = weightLog[editDate];
+
+  function estimateFood() {
+    if (!foodInput.trim()) return;
+    if (manualKcal !== "" && !isNaN(parseInt(manualKcal))) {
+      const newFood = { id: Date.now(), name: foodInput, kcal: parseInt(manualKcal), note: "手動輸入", time: timeInput, mealTime };
+      setRec({ ...rec, foods: [...rec.foods, newFood] });
+      setFoodInput("");
+      setManualKcal("");
+      return;
+    }
+    setEstimating(true);
+    callAI(
+      "你是營養師。用戶輸入食物名稱，回傳熱量估算。只回傳一個JSON：{\"kcal\": 數字, \"note\": \"簡短說明\"}，不要其他文字。",
+      foodInput,
+      function(text) {
+        setEstimating(false);
+        try {
+          const clean = text.replace(/```json|```/g,"").trim();
+          const obj = JSON.parse(clean);
+          const newFood = { id: Date.now(), name: foodInput, kcal: obj.kcal, note: obj.note||"", time: timeInput, mealTime };
+          setRec({ ...rec, foods: [...rec.foods, newFood] });
+          setFoodInput("");
+          setManualKcal("");
+        } catch(e) { alert("解析失敗，請重試"); }
+      },
+      function(err) { setEstimating(false); alert("AI估算失敗："+err); }
+    );
+  }
+
+  function removeFood(id) { setRec({ ...rec, foods: rec.foods.filter(function(f) { return f.id !== id; }) }); }
+  function addExercise(ex) { setRec({ ...rec, exercises: [...rec.exercises, {...ex, id: Date.now()}] }); setShowExercise(false); }
+  function removeExercise(id) { setRec({ ...rec, exercises: rec.exercises.filter(function(e) { return e.id !== id; }) }); }
+  function addWater(ml) { setRec({ ...rec, water: (rec.water||0) + ml }); }
+
+  function logWeight() {
+    const v = parseFloat(weightInput);
+    if (!isNaN(v)) { updateWeight(editDate, v); setWeightInput(""); }
+  }
+
+  const foodsByMeal = {};
+  MEAL_TIMES.forEach(function(mt) {
+    const items = rec.foods.filter(function(f) { return f.mealTime === mt.id; });
+    if (items.length) foodsByMeal[mt.id] = items;
+  });
+
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.dateRow}>
+          <span style={S.dateLabel}>日期</span>
+          <input type="date" value={editDate} onChange={function(e) { setEditDate(e.target.value); }} style={S.dateInput} />
+          {editDate !== today && <span style={S.editingBadge}>✏️ 正在編輯 {editDate}</span>}
+        </div>
+        {todayTarget && (
+          <div style={S.targetRow}>
+            <span style={S.targetLabel}>📌 今日目標體重</span>
+            <span style={S.targetVal}>{todayTarget} kg</span>
+          </div>
+        )}
+      </div>
+
+      <div style={S.card}>
+        <div style={S.calRow}>
+          <div style={S.calItem}><div style={{...S.calNum,color:"#ff9f43"}}>{totalIn}</div><div style={S.calSub}>攝取 kcal</div></div>
+          <div style={S.calItem}><div style={{...S.calNum,color:"#54a0ff"}}>{totalOut}</div><div style={S.calSub}>消耗 kcal</div></div>
+          <div style={S.calItem}><div style={{...S.calNum,color:net<=TARGET_CAL?"#a29bfe":"#ee5a24"}}>{net}</div><div style={S.calSub}>淨熱量</div></div>
+        </div>
+        <div style={S.progressBg}>
+          <div style={{...S.progressFill, width:pct+"%", background: pct>100?"#ee5a24":"linear-gradient(90deg,#6c5ce7,#a29bfe)"}} />
+        </div>
+        <div style={{color: remaining>=0?"#55efc4":"#ff7675", fontSize:13, marginTop:4}}>
+          {remaining>=0 ? `還可攝取 ${remaining} kcal` : `超標 ${-remaining} kcal ⚠️`}
+        </div>
+      </div>
+
+      <div style={S.card}>
+        <div style={S.sectionTitle}>🍽 飲食記錄</div>
+        <div style={S.mealTimeRow}>
+          {MEAL_TIMES.map(function(mt) {
+            return (
+              <button key={mt.id} style={{...S.mealBtn,...(mealTime===mt.id?S.mealBtnActive:{})}}
+                onClick={function() { setMealTime(mt.id); }}>{mt.emoji} {mt.label}</button>
+            );
+          })}
+        </div>
+        <div style={S.foodInputRow}>
+          <input type="time" value={timeInput} onChange={function(e) { setTimeInput(e.target.value); }} style={S.timeInput} />
+          <input type="text" value={foodInput} onChange={function(e) { setFoodInput(e.target.value); }}
+            onKeyDown={function(e) { if(e.key==="Enter") estimateFood(); }} placeholder="輸入食物名稱" style={S.foodInput} />
+          <input type="number" value={manualKcal} onChange={function(e) { setManualKcal(e.target.value); }}
+            placeholder="kcal" style={{...S.weightInput, width:70}} />
+          <button onClick={estimateFood} disabled={estimating} style={S.estimateBtn}>
+            {estimating ? "估算中…" : (manualKcal ? "新增" : "估算")}
+          </button>
+        </div>
+        {Object.keys(foodsByMeal).length > 0 && (
+          <div style={{marginTop:8}}>
+            {MEAL_TIMES.filter(function(mt) { return foodsByMeal[mt.id]; }).map(function(mt) {
+              const items = foodsByMeal[mt.id];
+              const sub = items.reduce(function(s,f) { return s+f.kcal; }, 0);
+              return (
+                <div key={mt.id} style={S.mealGroup}>
+                  <div style={S.mealGroupHeader}>
+                    <span>{mt.emoji} {mt.label}</span>
+                    <span style={{color:"#a29bfe"}}>{items.length}項 {sub} kcal</span>
+                  </div>
+                  {items.map(function(f) {
+                    return (
+                      <div key={f.id} style={S.foodItem}>
+                        <div>
+                          <div style={S.foodName}>{f.name}</div>
+                          <div style={S.foodMeta}>⏰ {f.time}{f.note ? " ｜ "+f.note : ""}</div>
+                        </div>
+                        <div style={S.foodRight}>
+                          <span style={S.foodKcal}>{f.kcal} kcal</span>
+                          <button onClick={function() { removeFood(f.id); }} style={S.removeBtn}>✕</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+            <div style={S.totalRow}>合計 {totalIn}kcal</div>
+          </div>
+        )}
+        {rec.foods.length === 0 && <div style={S.emptyHint}>今日尚無飲食記錄</div>}
+      </div>
+
+      <div style={S.card}>
+        <div style={S.sectionHeader}>
+          <span style={S.sectionTitle}>🏃 運動記錄</span>
+          <button onClick={function() { setShowExercise(!showExercise); }} style={S.addBtn}>+ 新增</button>
+        </div>
+        {showExercise && (
+          <div style={S.exerciseList}>
+            {EXERCISES.map(function(ex,i) {
+              return (
+                <button key={i} onClick={function() { addExercise(ex); }} style={S.exerciseItem}>
+                  <span>{ex.name}</span>
+                  <span style={{color:"#54a0ff"}}>-{ex.kcal} kcal</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {rec.exercises.length === 0
+          ? <div style={S.emptyHint}>今日尚無運動記錄</div>
+          : rec.exercises.map(function(ex) {
+            return (
+              <div key={ex.id} style={S.exerciseEntry}>
+                <span>{ex.name}</span>
+                <div style={S.foodRight}>
+                  <span style={{color:"#54a0ff"}}>-{ex.kcal} kcal</span>
+                  <button onClick={function() { removeExercise(ex.id); }} style={S.removeBtn}>✕</button>
+                </div>
+              </div>
+            );
+          })
+        }
+      </div>
+
+      <div style={S.card}>
+        <div style={S.sectionTitle}>💧 喝水記錄</div>
+        <div style={S.waterRow}>
+          <span style={S.waterVal}>
+            <span style={{fontSize:22, color:(rec.water||0)>=WATER_GOAL?"#55efc4":"#74b9ff"}}>{rec.water||0}</span>
+            {" / "}{WATER_GOAL} ml
+          </span>
+          <button onClick={function() { addWater(250); }} style={S.waterBtn}>+250ml</button>
+          <button onClick={function() { addWater(500); }} style={S.waterBtn}>+500ml</button>
+          <button onClick={function() { setRec({...rec,water:0}); }} style={S.resetBtn}>重置</button>
+        </div>
+        <div style={S.waterDots}>
+          {Array.from({length:8},function(_,i) {
+            const filled = (rec.water||0) >= (i+1)*(WATER_GOAL/8);
+            return <div key={i} style={{...S.waterDot,...(filled?S.waterDotFull:{})}} />;
+          })}
+        </div>
+      </div>
+
+      <div style={S.card}>
+        <div style={S.sectionTitle}>😴 睡眠記錄</div>
+        <div style={S.sleepRow}>
+          <input type="number" step="0.5" min="0" max="12" value={rec.sleep||""} placeholder="小時"
+            onChange={function(e) { setRec({...rec, sleep: parseFloat(e.target.value)||0}); }} style={S.sleepInput} />
+          <span style={{color:"#a29bfe",marginLeft:8}}>/ {SLEEP_GOAL} hr 目標</span>
+          {(rec.sleep||0) >= SLEEP_GOAL && <span style={{marginLeft:8,color:"#55efc4"}}>✅</span>}
+        </div>
+      </div>
+
+      <div style={S.card}>
+        <div style={S.sectionTitle}>💩 排便記錄</div>
+        <button onClick={function() { setRec({...rec, poop:!rec.poop}); }}
+          style={{...S.poopBtn,...(rec.poop?S.poopBtnOn:{})}}>
+          {rec.poop ? "✅ 今日有排便" : "未記錄排便"}
+        </button>
+      </div>
+
+      <div style={S.card}>
+        <div style={S.sectionTitle}>⚖️ 體重記錄</div>
+        <div style={S.weightInputRow}>
+          <input type="number" step="0.1" value={weightInput}
+            onChange={function(e) { setWeightInput(e.target.value); }}
+            placeholder={currentWeight ? String(currentWeight) : "kg"} style={S.weightInput} />
+          <button onClick={logWeight} style={S.estimateBtn}>記錄</button>
+        </div>
+        {currentWeight && <div style={{color:"#a29bfe",fontSize:13,marginTop:4}}>已記錄：{currentWeight} kg</div>}
+      </div>
+    </div>
+  );
+}
+
+// ── PlanTab ──────────────────────────────────────────────
+function PlanTab({ latestWeight }) {
+  const stageIdx = getCurrentStage();
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>🎯 階段目標</div>
+        {STAGES.map(function(s,i) {
+          const reached = latestWeight && latestWeight <= s.weight;
+          const isCurrent = i === stageIdx;
+          const days = daysUntil(s.date);
+          const diff = latestWeight ? (latestWeight - s.weight).toFixed(1) : null;
+          return (
+            <div key={i} style={{...S.stageItem,...(isCurrent?S.stageItemCurrent:{})}}>
+              <div style={S.stageCheck}>{reached?"✅":(isCurrent?"🎯":"⬜")}</div>
+              <div style={{flex:1}}>
+                <div style={{fontWeight:"bold",color:isCurrent?"#a29bfe":"#dfe6e9"}}>{s.name}</div>
+                <div style={{fontSize:12,color:"#636e72",marginTop:2}}>
+                  {formatDate(s.date)}{days>0?` (還有 ${days} 天)`:" (已過)"}
+                </div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontWeight:"bold",color:"#dfe6e9"}}>{s.weight} kg</div>
+                {diff && <div style={{fontSize:12,color:parseFloat(diff)>0?"#ff7675":"#55efc4"}}>
+                  差 {Math.abs(diff)}kg
+                </div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>📋 每日目標</div>
+        <div style={S.rulesGrid}>
+          <div style={S.ruleItem}><div style={S.ruleNum}>{TARGET_CAL}</div><div style={S.ruleSub}>目標淨熱量 kcal</div></div>
+          <div style={S.ruleItem}><div style={S.ruleNum}>{WATER_GOAL}</div><div style={S.ruleSub}>每日飲水 ml</div></div>
+          <div style={S.ruleItem}><div style={S.ruleNum}>{SLEEP_GOAL}</div><div style={S.ruleSub}>睡眠目標 hr</div></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── HistoryTab ───────────────────────────────────────────
+function HistoryTab({ allRecords, weightLog }) {
+  const days = Object.keys(allRecords).sort().reverse().slice(0,30);
+  if (!days.length) return (
+    <div style={S.tabContent}><div style={S.card}><div style={S.emptyHint}>尚無記錄</div></div></div>
+  );
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>📅 近30天記錄</div>
+        {days.map(function(d) {
+          const r = allRecords[d];
+          const totalIn = r.foods.reduce(function(s,f){return s+f.kcal;},0);
+          const totalOut = r.exercises.reduce(function(s,e){return s+e.kcal;},0);
+          const net = totalIn - totalOut;
+          const w = weightLog[d];
+          const target = TARGET_SCHEDULE[d];
+          const diff = (w&&target) ? (w-target).toFixed(1) : null;
+          return (
+            <div key={d} style={S.historyRow}>
+              <div>
+                <div style={{fontWeight:"bold",color:"#dfe6e9"}}>{formatDate(d)}</div>
+                <div style={{fontSize:12,color:"#636e72",marginTop:2}}>
+                  淨 {net} kcal{r.water?` ｜ 水 ${r.water}ml`:""}{r.poop?" ｜ 💩":""}
+                </div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                {w && <div style={{color:"#a29bfe",fontWeight:"bold"}}>{w} kg</div>}
+                {diff && <div style={{fontSize:12,color:parseFloat(diff)>0?"#ff7675":"#55efc4"}}>
+                  {parseFloat(diff)>0?"▲":"▼"}{Math.abs(diff)}
+                </div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── WeightTab ────────────────────────────────────────────
+function WeightTab({ weightLog, updateWeight }) {
+  const [dateInput, setDateInput] = useState(getTodayStr());
+  const [valInput, setValInput] = useState("");
+
+  function submit() {
+    const v = parseFloat(valInput);
+    if (!isNaN(v)) { updateWeight(dateInput, v); setValInput(""); }
+  }
+
+  const entries = Object.keys(weightLog).sort().reverse();
+  const chartDates = Object.keys(weightLog).sort().slice(-20);
+  const vals = chartDates.map(function(d) { return weightLog[d]; });
+  const minV = vals.length ? Math.min.apply(null,vals) - 1 : 50;
+  const maxV = vals.length ? Math.max.apply(null,vals) + 1 : 65;
+  const range = maxV - minV || 1;
+  const W = Math.max(300, chartDates.length * 32);
+
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>📊 體重趨勢</div>
+        <div style={{overflowX:"auto"}}>
+          <svg width={W} height={130} style={{display:"block"}}>
+            {[58,60,62,64].map(function(g) {
+              const y = 10 + (maxV-g)/range*90;
+              if (y<5||y>115) return null;
+              return <g key={g}>
+                <line x1={0} y1={y} x2={W} y2={y} stroke="#2d3436" strokeWidth={1}/>
+                <text x={2} y={y-2} fill="#636e72" fontSize={9}>{g}</text>
+              </g>;
+            })}
+            {chartDates.length>=2 && <polyline
+              points={chartDates.map(function(d,i){
+                const x=16+i*32;
+                const y=10+(maxV-weightLog[d])/range*90;
+                return x+","+y;
+              }).join(" ")}
+              fill="none" stroke="#6c5ce7" strokeWidth={2}/>}
+            {chartDates.map(function(d,i) {
+              const x=16+i*32;
+              const y=10+(maxV-weightLog[d])/range*90;
+              const target=TARGET_SCHEDULE[d];
+              const ty=target?(10+(maxV-target)/range*90):null;
+              return <g key={d}>
+                {ty && <circle cx={x} cy={ty} r={2} fill="none" stroke="#55efc4" strokeWidth={1.5}/>}
+                <circle cx={x} cy={y} r={4} fill="#6c5ce7" stroke="#a29bfe" strokeWidth={1.5}/>
+                <text x={x} y={128} textAnchor="middle" fill="#636e72" fontSize={8}>{d.slice(5)}</text>
+              </g>;
+            })}
+          </svg>
+        </div>
+        <div style={{fontSize:11,color:"#636e72",marginTop:4}}>● 實際體重 ○ 目標體重</div>
+      </div>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>記錄體重</div>
+        <div style={S.weightInputRow}>
+          <input type="date" value={dateInput} onChange={function(e){setDateInput(e.target.value);}} style={S.dateInput}/>
+          <input type="number" step="0.1" value={valInput} onChange={function(e){setValInput(e.target.value);}} placeholder="kg" style={S.weightInput}/>
+          <button onClick={submit} style={S.estimateBtn}>記錄</button>
+        </div>
+      </div>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>體重日誌</div>
+        {entries.slice(0,30).map(function(d) {
+          const w = weightLog[d];
+          const target = TARGET_SCHEDULE[d];
+          const diff = target ? (w-target).toFixed(1) : null;
+          return (
+            <div key={d} style={S.historyRow}>
+              <div>
+                <div style={{color:"#dfe6e9"}}>{formatDate(d)}</div>
+                {target && <div style={{fontSize:12,color:"#636e72"}}>目標 {target} kg</div>}
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                <div style={{color:"#a29bfe",fontWeight:"bold"}}>{w} kg</div>
+                {diff && <div style={{fontSize:12,color:parseFloat(diff)>0?"#ff7675":"#55efc4"}}>
+                  {parseFloat(diff)>0?"▲":"▼"}{Math.abs(diff)}
+                </div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── MeasureTab ───────────────────────────────────────────
+function MeasureTab({ measurements, setMeasurements }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({...measurements});
+  const fields = [
+    {key:"waist",label:"腰圍",emoji:"📏"},
+    {key:"lower_belly",label:"下腹圍",emoji:"🤰"},
+    {key:"hip",label:"臀圍",emoji:"🍑"},
+    {key:"thigh",label:"大腿圍",emoji:"🦵"},
+    {key:"calf",label:"小腿圍",emoji:"🌙"},
+    {key:"arm",label:"手臂圍",emoji:"💪"},
+  ];
+  function save() { setMeasurements(draft); setEditing(false); }
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.sectionHeader}>
+          <span style={S.sectionTitle}>📐 最新圍度紀錄</span>
+          <button onClick={function() { editing?save():setEditing(true); }} style={S.addBtn}>{editing?"儲存":"編輯"}</button>
+        </div>
+        <div style={S.measureGrid}>
+          {fields.map(function(f) {
+            return (
+              <div key={f.key} style={S.measureItem}>
+                <div style={{fontSize:11,color:"#636e72",marginBottom:4}}>{f.emoji} {f.label}</div>
+                {editing
+                  ? <input type="number" value={draft[f.key]||""} style={S.measureInput}
+                      onChange={function(e) { setDraft({...draft,[f.key]:parseFloat(e.target.value)}); }}/>
+                  : <div style={S.measureVal}>{measurements[f.key]||"--"}</div>
+                }
+                <div style={{fontSize:11,color:"#636e72"}}>cm</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── PeriodTab ────────────────────────────────────────────
+function PeriodTab({ period, setPeriod }) {
+  const [lastStart, setLastStart] = useState(period.lastStart||"");
+  const [cycle, setCycle] = useState(period.cycle||40);
+
+  function save() { setPeriod({ lastStart, cycle: parseInt(cycle) }); }
+
+  const nextDate = (function() {
+    if (!period.lastStart) return null;
+    const d = new Date(period.lastStart);
+    d.setDate(d.getDate() + period.cycle);
+    return d.toISOString().slice(0,10);
+  })();
+  const daysLeft = nextDate ? daysUntil(nextDate) : null;
+
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>🌸 生理期追蹤</div>
+        {nextDate && (
+          <div style={S.periodInfo}>
+            <div style={{color:"#fd79a8",fontSize:16,fontWeight:"bold"}}>預計下次：{formatDate(nextDate)}</div>
+            {daysLeft!==null && <div style={{color:"#a29bfe",marginTop:4}}>
+              {daysLeft>0?`還有 ${daysLeft} 天`:(daysLeft===0?"今天":`已過 ${-daysLeft} 天`)}
+            </div>}
+          </div>
+        )}
+        <div style={{marginTop:16}}>
+          <div style={{color:"#a29bfe",marginBottom:8,fontSize:13}}>上次開始日期</div>
+          <input type="date" value={lastStart} onChange={function(e){setLastStart(e.target.value);}} style={S.dateInput}/>
+        </div>
+        <div style={{marginTop:12}}>
+          <div style={{color:"#a29bfe",marginBottom:8,fontSize:13}}>週期（天）</div>
+          <input type="number" value={cycle} onChange={function(e){setCycle(e.target.value);}} style={S.weightInput}/>
+        </div>
+        <button onClick={save} style={{...S.estimateBtn,marginTop:12,width:"100%"}}>儲存</button>
+      </div>
+    </div>
+  );
+}
+
+// ── ReportTab ────────────────────────────────────────────
+function ReportTab({ allRecords, weightLog }) {
+  const [report, setReport] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  function generateReport() {
+    const today = getTodayStr();
+    const todayDate = new Date(today);
+    const weekDates = [];
+    for (let i=6; i>=0; i--) {
+      const d = new Date(todayDate);
+      d.setDate(d.getDate()-i);
+      weekDates.push(d.toISOString().slice(0,10));
+    }
+    const summary = weekDates.map(function(d) {
+      const r = allRecords[d]||{foods:[],exercises:[],water:0};
+      const totalIn = r.foods.reduce(function(s,f){return s+f.kcal;},0);
+      const totalOut = r.exercises.reduce(function(s,e){return s+e.kcal;},0);
+      const w = weightLog[d]||null;
+      return d+": 攝取"+totalIn+"kcal 消耗"+totalOut+"kcal"+(w?" 體重"+w+"kg":"");
+    }).join("\n");
+
+    setLoading(true);
+    callAI(
+      "你是減重教練，請根據用戶本週的飲食運動體重數據，給出繁體中文的週報分析（200字以內），包含本週表現、優缺點、下週建議。",
+      "本週數據：\n"+summary,
+      function(text) { setLoading(false); setReport(text); },
+      function(err) { setLoading(false); setReport("生成失敗："+err); }
+    );
+  }
+
+  return (
+    <div style={S.tabContent}>
+      <div style={S.card}>
+        <div style={S.sectionTitle}>📊 本週週報</div>
+        <button onClick={generateReport} disabled={loading}
+          style={{...S.estimateBtn,width:"100%",marginBottom:12}}>
+          {loading?"生成中…":"生成本週報告"}
+        </button>
+        {report && <div style={S.reportText}>{report}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ── 樣式 ─────────────────────────────────────────────────
+const S = {
+  app: { background:"#1a1a2e", minHeight:"100vh", color:"#dfe6e9", fontFamily:"system-ui,sans-serif", paddingBottom:40 },
+  header: { background:"linear-gradient(135deg,#2d1b69,#11998e)", padding:"20px 16px 12px", display:"flex", justifyContent:"space-between", alignItems:"flex-start" },
+  title: { fontSize:22, fontWeight:"bold", color:"#fff" },
+  subtitle: { fontSize:12, color:"rgba(255,255,255,0.7)", marginTop:2 },
+  currentWeight: { fontSize:32, fontWeight:"bold", color:"#a29bfe" },
+  kgLabel: { fontSize:14, color:"#636e72" },
+  stageBar: { background:"#16213e", padding:"10px 16px 8px", borderBottom:"1px solid #2d3436" },
+  stageBarTop: { display:"flex", justifyContent:"space-between", fontSize:13, marginBottom:6 },
+  progressBg: { background:"#2d3436", borderRadius:99, height:6, overflow:"hidden" },
+  progressFill: { background:"linear-gradient(90deg,#6c5ce7,#a29bfe)", height:"100%", borderRadius:99, transition:"width 0.3s" },
+  stageMilestones: { display:"flex", gap:6, marginTop:6, flexWrap:"wrap" },
+  milestone: { fontSize:11, background:"#2d3436", color:"#636e72", padding:"2px 8px", borderRadius:99 },
+  milestoneReached: { background:"#6c5ce7", color:"#fff" },
+  tabRow: { display:"flex", overflowX:"auto", background:"#16213e", padding:"6px 8px", gap:4, borderBottom:"1px solid #2d3436" },
+  tabBtn: { background:"none", border:"none", color:"#636e72", padding:"6px 12px", borderRadius:99, cursor:"pointer", fontSize:13, whiteSpace:"nowrap" },
+  tabActive: { background:"#6c5ce7", color:"#fff" },
+  tabContent: { padding:"12px" },
+  card: { background:"#16213e", borderRadius:12, padding:"14px", marginBottom:10, border:"1px solid #2d3436" },
+  dateRow: { display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" },
+  dateLabel: { color:"#a29bfe", fontWeight:"bold" },
+  dateInput: { background:"#2d3436", border:"none", color:"#dfe6e9", borderRadius:8, padding:"6px 10px", fontSize:14 },
+  editingBadge: { background:"#e17055", color:"#fff", fontSize:11, padding:"2px 8px", borderRadius:99 },
+  targetRow: { display:"flex", justifyContent:"space-between", marginTop:8, padding:"6px 10px", background:"#2d3436", borderRadius:8 },
+  targetLabel: { color:"#636e72", fontSize:13 },
+  targetVal: { color:"#55efc4", fontWeight:"bold" },
+  calRow: { display:"flex", justifyContent:"space-around", marginBottom:10 },
+  calItem: { textAlign:"center" },
+  calNum: { fontSize:24, fontWeight:"bold" },
+  calSub: { fontSize:11, color:"#636e72", marginTop:2 },
+  sectionTitle: { fontSize:14, fontWeight:"bold", color:"#a29bfe", marginBottom:10 },
+  sectionHeader: { display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10 },
+  mealTimeRow: { display:"flex", flexWrap:"wrap", gap:6, marginBottom:10 },
+  mealBtn: { background:"#2d3436", border:"none", color:"#a29bfe", padding:"5px 10px", borderRadius:99, cursor:"pointer", fontSize:12 },
+  mealBtnActive: { background:"#6c5ce7", color:"#fff" },
+  foodInputRow: { display:"flex", gap:6, marginBottom:8 },
+  timeInput: { background:"#2d3436", border:"none", color:"#dfe6e9", borderRadius:8, padding:"8px", fontSize:13, width:90 },
+  foodInput: { flex:1, background:"#2d3436", border:"none", color:"#dfe6e9", borderRadius:8, padding:"8px 12px", fontSize:14 },
+  estimateBtn: { background:"#6c5ce7", border:"none", color:"#fff", borderRadius:8, padding:"8px 14px", cursor:"pointer", fontSize:14, fontWeight:"bold" },
+  mealGroup: { marginBottom:8, background:"#0f3460", borderRadius:8, padding:"8px 10px" },
+  mealGroupHeader: { display:"flex", justifyContent:"space-between", fontSize:12, color:"#a29bfe", marginBottom:6 },
+  foodItem: { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"4px 0", borderBottom:"1px solid #2d3436" },
+  foodName: { fontSize:13, color:"#dfe6e9" },
+  foodMeta: { fontSize:11, color:"#636e72", marginTop:2 },
+  foodRight: { display:"flex", alignItems:"center", gap:8 },
+  foodKcal: { color:"#ff9f43", fontWeight:"bold", fontSize:13 },
+  removeBtn: { background:"none", border:"none", color:"#636e72", cursor:"pointer", fontSize:14, padding:0 },
+  totalRow: { textAlign:"right", color:"#a29bfe", fontWeight:"bold", marginTop:6, fontSize:13 },
+  emptyHint: { color:"#636e72", fontSize:13, textAlign:"center", padding:"10px 0" },
+  addBtn: { background:"#6c5ce7", border:"none", color:"#fff", borderRadius:8, padding:"5px 12px", cursor:"pointer", fontSize:13 },
+  exerciseList: { background:"#0f3460", borderRadius:8, marginBottom:8, maxHeight:280, overflowY:"auto" },
+  exerciseItem: { display:"flex", justifyContent:"space-between", padding:"10px 12px", background:"none", border:"none", color:"#dfe6e9", cursor:"pointer", width:"100%", borderBottom:"1px solid #2d3436", fontSize:13, textAlign:"left" },
+  exerciseEntry: { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"6px 0", borderBottom:"1px solid #2d3436", fontSize:13 },
+  waterRow: { display:"flex", alignItems:"center", gap:8, marginBottom:8 },
+  waterVal: { flex:1, fontSize:14, color:"#a29bfe" },
+  waterBtn: { background:"#0984e3", border:"none", color:"#fff", borderRadius:8, padding:"6px 12px", cursor:"pointer", fontSize:13 },
+  resetBtn: { background:"#636e72", border:"none", color:"#fff", borderRadius:8, padding:"6px 10px", cursor:"pointer", fontSize:12 },
+  waterDots: { display:"flex", gap:6 },
+  waterDot: { flex:1, height:8, background:"#2d3436", borderRadius:99 },
+  waterDotFull: { background:"#0984e3" },
+  sleepRow: { display:"flex", alignItems:"center" },
+  sleepInput: { background:"#2d3436", border:"none", color:"#dfe6e9", borderRadius:8, padding:"8px 12px", fontSize:16, width:80 },
+  poopBtn: { background:"#2d3436", border:"none", color:"#636e72", borderRadius:8, padding:"10px 16px", cursor:"pointer", fontSize:14, width:"100%" },
+  poopBtnOn: { background:"#00b894", color:"#fff" },
+  weightInputRow: { display:"flex", gap:8 },
+  weightInput: { background:"#2d3436", border:"none", color:"#dfe6e9", borderRadius:8, padding:"8px 12px", fontSize:14, width:100 },
+  stageItem: { display:"flex", alignItems:"center", gap:10, padding:"10px 0", borderBottom:"1px solid #2d3436" },
+  stageItemCurrent: { background:"#0f3460", borderRadius:8, padding:"10px 8px", margin:"2px 0" },
+  stageCheck: { fontSize:18, width:28 },
+  rulesGrid: { display:"flex", gap:10 },
+  ruleItem: { flex:1, background:"#0f3460", borderRadius:8, padding:"12px 8px", textAlign:"center" },
+  ruleNum: { fontSize:22, fontWeight:"bold", color:"#a29bfe" },
+  ruleSub: { fontSize:11, color:"#636e72", marginTop:4 },
+  historyRow: { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"8px 0", borderBottom:"1px solid #2d3436" },
+  measureGrid: { display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 },
+  measureItem: { background:"#0f3460", borderRadius:8, padding:"10px 8px", textAlign:"center" },
+  measureVal: { fontSize:22, fontWeight:"bold", color:"#a29bfe", margin:"4px 0" },
+  measureInput: { background:"#2d3436", border:"none", color:"#dfe6e9", borderRadius:6, padding:"4px 6px", fontSize:16, width:"100%", textAlign:"center" },
+  periodInfo: { background:"#0f3460", borderRadius:8, padding:"12px 14px", marginBottom:12 },
+  reportText: { background:"#0f3460", borderRadius:8, padding:"12px 14px", lineHeight:1.6, fontSize:14 },
+};
+
+ReactDOM.render(<App />, document.getElementById("root"));
+</script>
+</body>
+</html>
